@@ -151,9 +151,9 @@ function home() {
       <p class="muted">${due ? `${due} cartões para revisar.` : 'Nada para revisar agora. 🎉'}</p>
       <button id="rev" ${due ? '' : 'disabled'}>Revisar</button>
     </div>
-    <h2>Aulas — A1</h2>
-    ${LESSONS.map((l, i) => `<button class="lesson" data-i="${i}">
-        <span>${i + 1}. ${esc(l.title)}</span><span>${done[l.id] ? '✅' : '›'}</span></button>`).join('')}
+    ${[...new Set(LESSONS.map(l => l.level))].map(lv => `<h2>Aulas — ${esc(lv)}</h2>` +
+      LESSONS.map((l, i) => l.level !== lv ? '' : `<button class="lesson" data-i="${i}">
+        <span>${i + 1}. ${esc(l.title)}</span><span>${done[l.id] ? '✅' : '›'}</span></button>`).join('')).join('')}
     <p class="muted" style="margin-top:16px">${deVoice ? '' : '⚠️ Nenhuma voz alemã encontrada no aparelho — instale "Alemão" nas vozes de texto-para-fala.'}</p>`;
   $app.querySelector('#rev').onclick = () => runExercises(reviewExercises(), 'Revisão', home);
   $app.querySelectorAll('.lesson').forEach(b => b.onclick = () => lessonIntro(LESSONS[b.dataset.i]));

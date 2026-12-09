@@ -98,7 +98,7 @@ function dueIds() { const srs = store.get('srs', {}), now = Date.now(); return O
 
 // ---------- exercícios ----------
 function distractors(item, pool, field) {
-  return shuffle(pool.filter(o => o.kind === item.kind && o[field] !== item[field])).slice(0, 3).map(o => o[field]);
+  return shuffle([...new Set(pool.filter(o => o.kind === item.kind).map(o => o[field]))].filter(x => x !== item[field])).slice(0, 3);
 }
 function makeEx(type, item, pool) {
   if (type === 'mc') return { type, item, q: item.pt, opts: shuffle([item.de, ...distractors(item, pool, 'de')]), ans: item.de };

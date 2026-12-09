@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2937">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>Deutsch</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1f2937; --muted:#6b7280; --ok:#15803d; --bad:#b91c1c; --acc:#d97706;
+          --der:#2563eb; --die:#dc2626; --das:#16a34a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink);
+         padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  main { max-width:560px; margin:0 auto; padding:16px; }
+  h1 { font-size:1.5rem; margin:8px 0 16px; } h2 { font-size:1.2rem; margin:0 0 12px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:12px; box-shadow:0 1px 3px #0001; }
+  button { font:inherit; border:0; border-radius:12px; padding:14px 16px; background:var(--ink); color:#fff; cursor:pointer; width:100%; }
+  button.ghost { background:transparent; color:var(--ink); border:1px solid #d1d5db; }
+  button.small { width:auto; padding:6px 10px; font-size:.9rem; }
+  button:disabled { opacity:.4; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .lesson { display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left; background:var(--card); color:var(--ink); margin-bottom:8px; box-shadow:0 1px 3px #0001; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .explain { white-space:pre-wrap; }
+  .der { color:var(--der); font-weight:600; } .die { color:var(--die); font-weight:600; } .das { color:var(--das); font-weight:600; }
+  .opts button { margin-bottom:8px; background:var(--card); color:var(--ink); border:1px solid #d1d5db; text-align:left; }
+  .opts button.right { border-color:var(--ok); background:#dcfce7; } .opts button.wrong { border-color:var(--bad); background:#fee2e2; }
+  input { font:inherit; width:100%; padding:14px; border-radius:12px; border:1px solid #d1d5db; margin-bottom:8px; }
+  .tiles { display:flex; flex-wrap:wrap; gap:8px; min-height:52px; padding:8px; border-radius:12px; border:1px dashed #d1d5db; margin-bottom:10px; }
+  .tiles button { width:auto; padding:8px 12px; background:var(--card); color:var(--ink); border:1px solid #d1d5db; }
+  .fb { padding:12px; border-radius:12px; margin:10px 0; } .fb.ok { background:#dcfce7; color:var(--ok); } .fb.bad { background:#fee2e2; color:var(--bad); }
+  .bar { height:6px; background:#e5e7eb; border-radius:3px; margin-bottom:14px; overflow:hidden; } .bar div { height:100%; background:var(--acc); }
+  .big { font-size:1.4rem; font-weight:600; margin:6px 0 14px; }
+  .speak { width:auto; padding:6px 10px; background:transparent; color:var(--ink); font-size:1.2rem; }
+  .vocab { border-bottom:1px solid #eee; padding:10px 0; } .vocab:last-child { border:0; }
+</style>
+</head>
+<body>
+<main id="app">Carregando…</main>
+<script>
+const $app = document.getElementById('app');
+let LESSONS = [];
+const store = {
+  get: (k, d) => JSON.parse(localStorage.getItem(k) || 'null') ?? d,
+  set: (k, v) => localStorage.setItem(k, JSON.stringify(v)),
+};
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const DAY = 864e5;
+
+// ---------- áudio ----------
+let deVoice = null;
+function loadVoice() { deVoice = speechSynthesis.getVoices().find(v => v.lang.startsWith('de')) || null; }
+if ('speechSynthesis' in window) { loadVoice(); speechSynthesis.onvoiceschanged = loadVoice; }
+function say(text, rate = 0.9) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; u.rate = rate; if (deVoice) u.voice = deVoice;
+  speechSynthesis.speak(u);
+}
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+// ---------- correção ----------
+const strip = s => s.toLowerCase().replace(/[.,!?;:¿¡"„“”']/g, '').replace(/\s+/g, ' ').trim();
+const loose = s => strip(s).replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+// retorna 'ok' | 'umlaut' (certo, mas sem ä/ö/ü/ß) | 'no'
+function check(given, expected) {
+  if (strip(given) === strip(expected)) return 'ok';
+  if (loose(given) === loose(expected)) return 'umlaut';
+  return 'no';
+}
+
+// ---------- itens (vocabulário e frases) ----------
+const full = v => (v.article ? v.article + ' ' : '') + v.german;
+const artCls = a => ['der', 'die', 'das'].includes(a) ? a : '';
+const showDe = v => v.article ? `<span class="${artCls(v.article)}">${esc(v.article)}</span> ${esc(v.german)}` : esc(v.german);
+function itemsOf(lesson) {
+  return [
+    ...lesson.vocabulary.map(v => ({ id: `v:${lesson.id}:${v.german}`, kind: 'v', de: full(v), pt: v.translation_pt, v })),
+    ...lesson.practice_sentences.map((s, i) => ({ id: `s:${lesson.id}:${i}`, kind: 's', de: s.de, pt: s.pt })),
+  ];
+}
+const allItems = () => Object.fromEntries(LESSONS.flatMap(itemsOf).map(it => [it.id, it]));
+
+// ---------- repetição espaçada ----------
+// ponytail: agendamento estilo SM-2 simplificado (acertou → intervalo × facilidade); trocar por ts-fsrs se a retenção ficar ruim
+function grade(id, correct) {
+  const srs = store.get('srs', {});
+  const c = srs[id] || { ivl: 0, ease: 2.5 };
+  if (correct) { c.ivl = c.ivl ? Math.round(c.ivl * c.ease) : 1; c.ease = Math.min(3, c.ease + 0.05); }
+  else { c.ivl = 0; c.ease = Math.max(1.3, c.ease - 0.2); }
+  c.due = Date.now() + (c.ivl ? c.ivl * DAY : 10 * 60e3);
+  srs[id] = c; store.set('srs', srs);
+}
+function dueIds() { const srs = store.get('srs', {}), now = Date.now(); return Object.keys(srs).filter(id => srs[id].due <= now); }
+
+// ---------- exercícios ----------
+function distractors(item, pool, field) {
+  return shuffle(pool.filter(o => o.kind === item.kind && o[field] !== item[field])).slice(0, 3).map(o => o[field]);
+}
+function makeEx(type, item, pool) {
+  if (type === 'mc') return { type, item, q: item.pt, opts: shuffle([item.de, ...distractors(item, pool, 'de')]), ans: item.de };
+  if (type === 'mcde') return { type, item, q: item.de, opts: shuffle([item.pt, ...distractors(item, pool, 'pt')]), ans: item.pt };
+  return { type, item, ans: item.de };
+}
+function lessonExercises(lesson) {
+  const items = itemsOf(lesson), pool = allItems(), P = Object.values(pool);
+  const voc = items.filter(i => i.kind === 'v'), sen = items.filter(i => i.kind === 's');
+  return [
+    ...shuffle(voc).map((it, k) => makeEx(k % 2 ? 'mcde' : 'mc', it, P)), // reconhecer
+    ...shuffle(voc).map(it => makeEx('type', it, P)),                     // lembrar e escrever
+    ...shuffle(sen).map(it => makeEx('build', it, P)),                    // montar a frase
+    ...shuffle(sen).slice(0, 3).map(it => makeEx('dict', it, P)),         // ditado
+    ...(SR ? shuffle(sen).slice(0, 2).map(it => makeEx('speak', it, P)) : []),
+  ];
+}
+function reviewExercises() {
+  const pool = allItems(), P = Object.values(pool);
+  return shuffle(dueIds()).filter(id => pool[id]).slice(0, 30).map(id => {
+    const it = pool[id];
+    return makeEx(it.kind === 'v' ? (Math.random() < .5 ? 'type' : 'mc') : (Math.random() < .5 ? 'build' : 'dict'), it, P);
+  });
+}
+
+// ---------- telas ----------
+function home() {
+  const done = store.get('done', {}), due = dueIds().length;
+  $app.innerHTML = `
+    <h1>🇩🇪 Deutsch</h1>
+    <div class="card">
+      <h2>Revisão de hoje</h2>
+      <p class="muted">${due ? `${due} cartões para revisar.` : 'Nada para revisar agora. 🎉'}</p>
+      <button id="rev" ${due ? '' : 'disabled'}>Revisar</button>
+    </div>
+    <h2>Aulas — A1</h2>
+    ${LESSONS.map((l, i) => `<button class="lesson" data-i="${i}">
+        <span>${i + 1}. ${esc(l.title)}</span><span>${done[l.id] ? '✅' : '›'}</span></button>`).join('')}
+    <p class="muted" style="margin-top:16px">${deVoice ? '' : '⚠️ Nenhuma voz alemã encontrada no aparelho — instale "Alemão" nas vozes de texto-para-fala.'}</p>`;
+  $app.querySelector('#rev').onclick = () => runExercises(reviewExercises(), 'Revisão', home);
+  $app.querySelectorAll('.lesson').forEach(b => b.onclick = () => lessonIntro(LESSONS[b.dataset.i]));
+}
+
+function lessonIntro(l) {
+  $app.innerHTML = `
+    <button class="ghost small" id="back">‹ Voltar</button>
+    <h1>${esc(l.title)}</h1>
+    <div class="card"><h2>Explicação</h2><div class="explain">${esc(l.explanation.trim())}</div></div>
+    <div class="card"><h2>Vocabulário</h2>
+      ${l.vocabulary.map((v, i) => `<div class="vocab">
+        <div class="row" style="justify-content:space-between">
+          <div><b>${showDe(v)}</b> — ${esc(v.translation_pt)}</div>
+          <button class="speak" data-t="${esc(full(v))}">🔊</button></div>
+        ${v.example_de ? `<div class="row"><span class="muted"><i>${esc(v.example_de)}</i> — ${esc(v.example_pt)}</span>
+          <button class="speak" data-t="${esc(v.example_de)}">🔊</button></div>` : ''}
+      </div>`).join('')}
+      <p class="muted">Cores: <span class="der">der</span> masculino · <span class="die">die</span> feminino · <span class="das">das</span> neutro</p>
+    </div>
+    <div class="card"><h2>Frases</h2>
+      ${l.practice_sentences.map(s => `<div class="vocab row" style="justify-content:space-between">
+        <div><b>${esc(s.de)}</b><br><span class="muted">${esc(s.pt)}</span></div>
+        <button class="speak" data-t="${esc(s.de)}">🔊</button></div>`).join('')}
+    </div>
+    <button id="go">Praticar</button>`;
+  $app.querySelector('#back').onclick = home;
+  $app.querySelectorAll('.speak').forEach(b => b.onclick = () => say(b.dataset.t));
+  $app.querySelector('#go').onclick = () => runExercises(lessonExercises(l), l.title, () => {
+    const done = store.get('done', {}); done[l.id] = true; store.set('done', done);
+    home();
+  });
+  scrollTo(0, 0);
+}
+
+function runExercises(queue, title, onFinish) {
+  const total = queue.length, missed = new Set();
+  let n = 0;
+  const next = () => {
+    if (!queue.length) return finish();
+    show(queue.shift());
+  };
+  const finish = () => {
+    $app.innerHTML = `<h1>Pronto! 🎉</h1><div class="card"><p>${total} exercícios. Acertou de primeira: <b>${total - missed.size}</b>.</p>
+      <p class="muted">Os itens entraram na revisão espaçada.</p></div><button id="ok">Continuar</button>`;
+    $app.querySelector('#ok').onclick = onFinish;
+  };
+  const show = ex => {
+    const it = ex.item;
+    const head = `<button class="ghost small" id="quit">✕ Sair</button>
+      <div class="bar" style="margin-top:10px"><div style="width:${100 * n / total}%"></div></div>`;
+    let body = '';
+    if (ex.type === 'mc') body = `<p class="muted">Como se diz em alemão?</p><div class="big">${esc(ex.q)}</div>`;
+    if (ex.type === 'mcde') body = `<p class="muted">O que significa?</p><div class="big row">${esc(ex.q)} <button class="speak" id="sp">🔊</button></div>`;
+    if (ex.type === 'mc' || ex.type === 'mcde') body += `<div class="opts">${ex.opts.map(o => `<button data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+    if (ex.type === 'type') body = `<p class="muted">Escreva em alemão${it.v?.article ? ' (com o artigo)' : ''}:</p><div class="big">${esc(it.pt)}</div>
+      <input id="in" autocomplete="off" autocapitalize="off" spellcheck="false" lang="de"><button id="chk">Verificar</button>`;
+    if (ex.type === 'build') body = `<p class="muted">Monte a frase:</p><div class="big">${esc(it.pt)}</div>
+      <div class="tiles" id="ans"></div><div class="tiles" id="bank" style="border:0"></div><button id="chk">Verificar</button>`;
+    if (ex.type === 'dict') body = `<p class="muted">Ouça e escreva:</p>
+      <div class="row" style="margin-bottom:10px"><button class="ghost" id="sp">🔊 Ouvir</button><button class="ghost" id="slow">🐢 Devagar</button></div>
+      <input id="in" autocomplete="off" autocapitalize="off" spellcheck="false" lang="de"><button id="chk">Verificar</button>`;
+    if (ex.type === 'speak') body = `<p class="muted">Leia em voz alta:</p><div class="big row">${esc(it.de)} <button class="speak" id="sp">🔊</button></div>
+      <p class="muted">${esc(it.pt)}</p><button id="mic">🎤 Falar</button><button class="ghost" id="skip" style="margin-top:8px">Não posso falar agora</button>`;
+    $app.innerHTML = `${head}<div class="card">${body}<div id="fb"></div></div>`;
+    $app.querySelector('#quit').onclick = home;
+    const sp = $app.querySelector('#sp'); if (sp) sp.onclick = () => say(it.de);
+    if (ex.type === 'dict') { say(it.de); $app.querySelector('#slow').onclick = () => say(it.de, 0.6); }
+
+    let answered = false;
+    const result = (status, heard) => {
+      if (answered) return; answered = true;
+      const ok = status !== 'no';
+      if (!missed.has(it.id)) grade(it.id, ok); // só a 1ª tentativa conta para o SRS
+      if (!ok) { missed.add(it.id); queue.push(ex); } // errou → volta no fim até acertar
+      n += ok ? 1 : 0;
+      const fb = $app.querySelector('#fb');
+      fb.innerHTML = `<div class="fb ${ok ? 'ok' : 'bad'}">${ok ? (status === 'umlaut' ? 'Certo — mas atenção aos acentos:' : 'Certo!') : 'Resposta certa:'}
+        <b>${esc(it.de)}</b> — ${esc(it.pt)}${heard ? `<br><span class="muted">Ouvi: "${esc(heard)}"</span>` : ''}</div>
+        <button id="nx">Continuar</button>`;
+      say(it.de);
+      $app.querySelectorAll('#chk,#mic,#skip').forEach(b => b.remove());
+      const nx = $app.querySelector('#nx'); nx.onclick = next; nx.focus();
+    };
+
+    if (ex.opts) $app.querySelectorAll('.opts button').forEach(b => b.onclick = () => {
+      if (answered) return;
+      const ok = b.dataset.o === ex.ans;
+      b.classList.add(ok ? 'right' : 'wrong');
+      $app.querySelectorAll('.opts button').forEach(x => x.dataset.o === ex.ans && x.classList.add('right'));
+      result(ok ? 'ok' : 'no');
+    });
+    const inp = $app.querySelector('#in');
+    if (inp) {
+      inp.focus();
+      const go = () => inp.value.trim() && result(check(inp.value, ex.ans));
+      $app.querySelector('#chk').onclick = go;
+      inp.onkeydown = e => e.key === 'Enter' && (answered ? next() : go());
+    }
+    if (ex.type === 'build') {
+      const ans = $app.querySelector('#ans'), bank = $app.querySelector('#bank');
+      shuffle(it.de.split(' ')).forEach(w => {
+        const t = document.createElement('button'); t.textContent = w;
+        t.onclick = () => !answered && (t.parentNode === bank ? ans : bank).appendChild(t);
+        bank.appendChild(t);
+      });
+      $app.querySelector('#chk').onclick = () => ans.children.length &&
+        result(check([...ans.children].map(b => b.textContent).join(' '), ex.ans));
+    }
+    if (ex.type === 'speak') {
+      $app.querySelector('#skip').onclick = () => { answered = true; next(); };
+      $app.querySelector('#mic').onclick = () => {
+        const r = new SR(); r.lang = 'de-DE'; r.maxAlternatives = 3;
+        $app.querySelector('#mic').textContent = '🎤 Ouvindo…';
+        r.onresult = e => {
+          const alts = [...e.results[0]].map(a => a.transcript);
+          result(alts.some(a => check(a, it.de) !== 'no') ? 'ok' : 'no', alts[0]);
+        };
+        r.onerror = () => { const m = $app.querySelector('#mic'); if (m) m.textContent = '🎤 Tentar de novo'; };
+        r.start();
+      };
+    }
+  };
+  if (!total) return home();
+  next();
+}
+
+fetch('lessons.json').then(r => r.json()).then(d => { LESSONS = d; home(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
